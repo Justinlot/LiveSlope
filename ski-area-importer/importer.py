@@ -1,9 +1,34 @@
 import requests
+import threading
 import time
+from contextlib import asynccontextmanager
 from model import Slope
 import datetime
 from sqlalchemy.dialects.postgresql import insert
 from database import get_db
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Run the importer in the background while the API is up"""
+    threading.Thread(target=run_importer, daemon=True).start()
+    yield
+
+app = FastAPI(lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
+
+@app.get("/")
+async def root():
+    """Return a simple health message to signal that the importer is still running"""
+    return {"message": "Importer running"}
 
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 OVERPASS_HEADERS = {
@@ -132,9 +157,12 @@ def update_slopes():
         if result.rowcount:
             print(f"Added slope: {slope_name}")
     db.commit()
-    
 
-while True:
-    print("Job started")
-    update_slopes()
-    sleep_until(hour=3)
+def run_importer():
+    while True:
+        print("Job started")
+        try:
+            update_slopes()
+        except Exception as e:
+            print("Import failed:", e)
+        sleep_until(hour=3)

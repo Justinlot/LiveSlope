@@ -102,7 +102,7 @@ The importer fetches ski data, writes new slopes, then sleeps until 03:00 before
 cd ski-area-importer
 pip install -r requirements.txt
 export DATABASE_URL="postgresql+psycopg2://USER:PASSWORD@HOST:5432/DBNAME"
-python importer.py
+uvicorn importer:app --port 8001
 ```
 
 ## Run with Docker
@@ -134,7 +134,7 @@ docker run --rm -p 8080:80 \
 ```bash
 cd ski-area-importer
 docker build -t liveslope-importer .
-docker run --rm \
+docker run --rm -p 8001:8000 \
 	-e DATABASE_URL="postgresql+psycopg2://USER:PASSWORD@HOST:5432/DBNAME" \
 	liveslope-importer
 ```
