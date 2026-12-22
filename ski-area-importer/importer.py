@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 import threading
 import time
@@ -83,7 +84,7 @@ def generate_tiles(south, west, north, east, step=2.0):
 def fetch_tile(s, w, n, e):
     print(f"Fetching tile: S={s}, W={w}, N={n}, E={e}")
     query = f"""
-    [out:json][timeout:25];
+    [out:json][timeout:120];
     (
     way["piste:type"="downhill"]({s},{w},{n},{e});
     way["aerialway"]({s},{w},{n},{e});
@@ -91,46 +92,50 @@ def fetch_tile(s, w, n, e):
     out geom;
     """
 
-    res = None
     for attempt in range(3):
         for url in OVERPASS_URLS:
-            try:
-                res = requests.post(
-                    url,
-                    data={"data": query},
-                    headers=OVERPASS_HEADERS,
-                    timeout=(10, 60),
-                )
-            except requests.RequestException as e:
-                print(f"Request to {url} failed: {e}")
-                res = None
-                continue
-            if res.status_code == 200:
-                break
-            print(f"{url} returned HTTP {res.status_code}")
-        if res is not None and res.status_code == 200:
-            break
-        time.sleep(5 * (attempt + 1))
+            data = _query_overpass(url, query)
+            if data is not None:
+                return data
+        if attempt < 2:
+            time.sleep(10 * (attempt + 1))
 
-    if res is None:
-        print("All Overpass endpoints unreachable")
+    print("All Overpass endpoints failed for this tile")
+    return None
+
+
+def _query_overpass(url, query):
+    """Return parsed JSON from one endpoint, or None if it failed in any way."""
+    try:
+        res = requests.post(
+            url,
+            data={"data": query},
+            headers=OVERPASS_HEADERS,
+            timeout=(10, 180),
+        )
+    except requests.RequestException as e:
+        print(f"{url}: request failed: {e}")
         return None
 
     if res.status_code != 200:
-        print("HTTP Error:", res.status_code)
-        print(res.text[:300])
-        return None
-
-    if not res.text.strip():
-        print("Empty response")
+        print(f"{url}: HTTP {res.status_code}")
         return None
 
     try:
-        return res.json()
-    except Exception:
-        print("Invalid JSON:")
-        print(res.text[:300])
+        data = res.json()
+    except ValueError:
+        # Overpass reports server errors as an HTML page with HTTP 200
+        match = re.search(r"runtime error[^<]*", res.text)
+        reason = match.group(0).strip() if match else res.text[:200]
+        print(f"{url}: no JSON returned ({reason})")
         return None
+
+    remark = data.get("remark")
+    if remark and "error" in remark.lower():
+        print(f"{url}: {remark}")
+        return None
+
+    return data
 
 
 def get_ski_areas():
