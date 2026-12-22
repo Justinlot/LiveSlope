@@ -32,7 +32,21 @@ async def root():
     """Return a simple health message to signal that the importer is still running"""
     return {"message": "Importer running"}
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Many container hosts have no IPv6 route ("Errno 101 Network is unreachable").
+# Force IPv4 unless explicitly disabled.
+if os.getenv("OVERPASS_FORCE_IPV4", "1") == "1":
+    urllib3_connection.HAS_IPV6 = False
+
+OVERPASS_URLS = [
+    url.strip()
+    for url in os.getenv(
+        "OVERPASS_URLS",
+        "https://overpass-api.de/api/interpreter,"
+        "https://overpass.kumi.systems/api/interpreter,"
+        "https://overpass.private.coffee/api/interpreter",
+    ).split(",")
+    if url.strip()
+]
 OVERPASS_HEADERS = {
     "User-Agent": "LiveSlope ski-area-importer/1.0 (+local development)",
     "Accept": "application/json",
