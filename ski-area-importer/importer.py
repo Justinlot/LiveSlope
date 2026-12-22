@@ -1,27 +1,38 @@
 import os
 import requests
+import threading
 import time
+from contextlib import asynccontextmanager
 import urllib3.util.connection as urllib3_connection
 from model import Slope
 import datetime
 from sqlalchemy.dialects.postgresql import insert
 from database import get_db
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-# Many container hosts have no IPv6 route ("Errno 101 Network is unreachable").
-# Force IPv4 unless explicitly disabled.
-if os.getenv("OVERPASS_FORCE_IPV4", "1") == "1":
-    urllib3_connection.HAS_IPV6 = False
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Run the importer in the background while the API is up"""
+    threading.Thread(target=run_importer, daemon=True).start()
+    yield
 
-OVERPASS_URLS = [
-    url.strip()
-    for url in os.getenv(
-        "OVERPASS_URLS",
-        "https://overpass-api.de/api/interpreter,"
-        "https://overpass.kumi.systems/api/interpreter,"
-        "https://overpass.private.coffee/api/interpreter",
-    ).split(",")
-    if url.strip()
-]
+app = FastAPI(lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
+
+@app.get("/")
+async def root():
+    """Return a simple health message to signal that the importer is still running"""
+    return {"message": "Importer running"}
+
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 OVERPASS_HEADERS = {
     "User-Agent": "LiveSlope ski-area-importer/1.0 (+local development)",
     "Accept": "application/json",
@@ -167,9 +178,12 @@ def update_slopes():
         if result.rowcount:
             print(f"Added slope: {slope_name}")
     db.commit()
-    
 
-while True:
-    print("Job started")
-    update_slopes()
-    sleep_until(hour=3)
+def run_importer():
+    while True:
+        print("Job started")
+        try:
+            update_slopes()
+        except Exception as e:
+            print("Import failed:", e)
+        sleep_until(hour=3)
