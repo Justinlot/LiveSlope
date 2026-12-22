@@ -1,11 +1,27 @@
+import os
 import requests
 import time
+import urllib3.util.connection as urllib3_connection
 from model import Slope
 import datetime
 from sqlalchemy.dialects.postgresql import insert
 from database import get_db
 
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# Many container hosts have no IPv6 route ("Errno 101 Network is unreachable").
+# Force IPv4 unless explicitly disabled.
+if os.getenv("OVERPASS_FORCE_IPV4", "1") == "1":
+    urllib3_connection.HAS_IPV6 = False
+
+OVERPASS_URLS = [
+    url.strip()
+    for url in os.getenv(
+        "OVERPASS_URLS",
+        "https://overpass-api.de/api/interpreter,"
+        "https://overpass.kumi.systems/api/interpreter,"
+        "https://overpass.private.coffee/api/interpreter",
+    ).split(",")
+    if url.strip()
+]
 OVERPASS_HEADERS = {
     "User-Agent": "LiveSlope ski-area-importer/1.0 (+local development)",
     "Accept": "application/json",
@@ -50,12 +66,30 @@ def fetch_tile(s, w, n, e):
     out geom;
     """
 
-    res = requests.post(
-        OVERPASS_URL,
-        data={"data": query},
-        headers=OVERPASS_HEADERS,
-        timeout=60,
-    )
+    res = None
+    for attempt in range(3):
+        for url in OVERPASS_URLS:
+            try:
+                res = requests.post(
+                    url,
+                    data={"data": query},
+                    headers=OVERPASS_HEADERS,
+                    timeout=(10, 60),
+                )
+            except requests.RequestException as e:
+                print(f"Request to {url} failed: {e}")
+                res = None
+                continue
+            if res.status_code == 200:
+                break
+            print(f"{url} returned HTTP {res.status_code}")
+        if res is not None and res.status_code == 200:
+            break
+        time.sleep(5 * (attempt + 1))
+
+    if res is None:
+        print("All Overpass endpoints unreachable")
+        return None
 
     if res.status_code != 200:
         print("HTTP Error:", res.status_code)
@@ -84,7 +118,8 @@ def get_ski_areas():
         
         try:
             data = fetch_tile(*tile)
-            all_data.extend(data["elements"])
+            if data:
+                all_data.extend(data.get("elements", []))
         except Exception as e:
             print("Error:", e)
 
